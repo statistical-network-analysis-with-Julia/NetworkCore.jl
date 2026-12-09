@@ -105,6 +105,10 @@ Graphs.is_bipartite
 is_two_mode
 ```
 
+A two-mode network is projected onto one of its modes by
+[`bipartite_projection`](@ref); see the
+[Two-Mode Projection](../guide/projection.md) guide.
+
 ### zero
 
 ```@docs

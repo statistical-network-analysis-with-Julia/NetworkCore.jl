@@ -248,6 +248,14 @@ add_edge!(bnet, 4, 6)   # Actor 4 -- Event 6
 add_edge!(bnet, 4, 7)   # Actor 4 -- Event 7
 ```
 
+### Projecting onto One Mode
+
+[`bipartite_projection`](@ref) returns the one-mode network of one mode's
+vertices, tied by shared neighbours in the other; see
+[Two-Mode Projection](projection.md). Note that the projection of a
+*directed* two-mode network follows directed two-paths, so record plain
+co-membership with `directed=false`.
+
 ### Checking Bipartiteness
 
 Two related but distinct notions are exposed:

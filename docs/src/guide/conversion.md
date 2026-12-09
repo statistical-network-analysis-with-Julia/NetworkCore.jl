@@ -103,6 +103,19 @@ A == A'                                    # true — undirected
 ne(network_from_matrix(A; directed=false)) # 3
 ```
 
+**From incidence matrix to one-mode network.** The product `B * B'` counts the
+mode-2 vertices each pair of mode-1 vertices shares, with each vertex's degree
+on the diagonal. [`bipartite_projection_matrix`](@ref) computes it without the
+diagonal, directly from the network and with a choice of weights, and
+[`bipartite_projection`](@ref) returns it as a one-mode network; see
+[Two-Mode Projection](projection.md).
+
+```julia
+W = bipartite_projection_matrix(b)         # 2×2 sparse: mode-1 vertices sharing a mode-2 vertex
+C = B * B'
+W[1, 2] == C[1, 2]                         # true — off the diagonal they agree
+```
+
 **Directed two-mode networks.** The incidence matrix has a cell for the arc
 `i → k + j` only: `B[i, j]` is a tie *from* mode-1 vertex `i` *to* mode-2
 vertex `k + j`. An arc from mode 2 to mode 1 (`add_edge!(d, 4, 2)` below), or

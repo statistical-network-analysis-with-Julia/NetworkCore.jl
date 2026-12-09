@@ -8,7 +8,7 @@ Store a network together with the information needed to analyse it: actor attrib
 
 !!! note "Supported scope"
 
-    Static directed, undirected, and two-mode networks are supported. Edge values are attributes, with interpretation left to the analysis package. Multiple edges and hyperedges are not implemented. A missing dyad is unobserved, rather than an observed absence; consult the [missing-data guide](guide/missing_data.md) before analysis.
+    Static directed, undirected, and two-mode networks are supported, with [projection of a two-mode network onto either mode](guide/projection.md). Edge values are attributes, with interpretation left to the analysis package. Multiple edges and hyperedges are not implemented. A missing dyad is unobserved, rather than an observed absence; consult the [missing-data guide](guide/missing_data.md) before analysis.
 
 ## Installation
 
@@ -50,6 +50,7 @@ println((adjacency_size=size(A), recorded_wealth=length(wealth)))
 | To edge list | [`as_edgelist`](@ref) |
 | To DataFrame | [`as_dataframe`](@ref) |
 | From matrix | [`network_from_matrix`](@ref) |
+| Project a two-mode network onto one mode | [`bipartite_projection`](@ref), [`bipartite_projection_matrix`](@ref) |
 | Read Pajek file | [`read_pajek`](@ref) |
 | Write Pajek file | [`write_pajek`](@ref) |
 
@@ -63,6 +64,7 @@ Pages = [
     "guide/missing_data.md",
     "guide/conversion.md",
     "guide/conversion_invariants.md",
+    "guide/projection.md",
     "guide/io.md",
     "guide/datasets.md",
     "api/types.md",
@@ -101,6 +103,20 @@ NetworkCore.jl mirrors the R `network` package API as closely as Julia idioms al
 | `read.paj("file.net")` | `read_pajek("file.net")` |
 | `print(net)` | `net` at the REPL / `display(net)`; `println(net)` is the one-line form |
 
+## Coming from networkx: two-mode projection
+
+The projection methods of Python networkx's `bipartite.projection` module are
+one keyword of [`bipartite_projection`](@ref); the
+[Two-Mode Projection](guide/projection.md) guide has the full table.
+
+| networkx | Julia (NetworkCore.jl) |
+|----------|------------------------|
+| `projected_graph(B, nodes)` | `bipartite_projection(net; weight=:none)` |
+| `weighted_projected_graph(B, nodes)` | `bipartite_projection(net)` |
+| `collaboration_weighted_projected_graph(B, nodes)` | `bipartite_projection(net; weight=:newman)` |
+| `overlap_weighted_projected_graph(B, nodes)` | `bipartite_projection(net; weight=:jaccard)` |
+| `generic_weighted_projected_graph(B, nodes, f)` | `bipartite_projection(net; weight=f)` |
+
 ## Renamed in 0.2.0
 
 The development version (never released) used other names for a few things.
@@ -125,7 +141,9 @@ NetworkCore
 
 3. Handcock, M.S., Hunter, D.R., Butts, C.T., Goodreau, S.M., Morris, M. (2008). statnet: Software Tools for the Representation, Visualization, Analysis and Simulation of Network Data. *Journal of Statistical Software*, 24(1), 1-11.
 
-4. Csardi, G., Nepusz, T. (2006). The igraph software package for complex network research. *InterJournal*, Complex Systems, 1695.
+4. Hagberg, A., Schult, D., Swart, P. (2008). Exploring network structure, dynamics, and function using NetworkX. *Proceedings of the 7th Python in Science Conference*, 11-15.
+
+5. Csardi, G., Nepusz, T. (2006). The igraph software package for complex network research. *InterJournal*, Complex Systems, 1695.
 
 ## Citation
 

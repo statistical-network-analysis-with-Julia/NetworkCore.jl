@@ -263,7 +263,10 @@ Vertices 1:n_mode1 are in the first mode, (n_mode1+1):(n_mode1+n_mode2) are in t
 `network(n₁ + n₂; bipartite=n₁)`: the same two-mode semantics (within-mode
 edges are rejected by `add_edge!`, `as_matrix` returns the `n₁ × n₂` incidence
 matrix, [`network_density`](@ref) takes `discount_bipartite=`), with the mode
-sizes carried as fields.
+sizes carried as fields. [`bipartite_projection`](@ref) projects it onto one
+mode; note that the default is `directed=true`, and that memberships or
+attendance should be recorded with `directed=false` to be projected as
+co-membership.
 
 # Example
 ```julia

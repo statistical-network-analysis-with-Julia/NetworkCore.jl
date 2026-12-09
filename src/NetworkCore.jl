@@ -145,6 +145,10 @@ export network_size, network_density, network_edgecount
 export is_two_mode
 export permute_vertices, get_neighborhood, get_induced_subgraph
 
+# Two-mode projection (see projection.jl): the one-mode network, or its sparse
+# weight matrix, of the vertices of one mode tied by shared neighbours
+export bipartite_projection, bipartite_projection_matrix
+
 # ----------------------------------------------------------------------------
 # Public API that is deliberately NOT exported (Julia ≥ 1.11 `public`).
 #
@@ -182,6 +186,8 @@ include("missing.jl")
 include("conversion.jl")
 include("graphs_interface.jl")
 include("coercion.jl")
+include("tasks.jl")
+include("projection.jl")
 include("io.jl")
 include("datasets.jl")
 include("statistics.jl")
@@ -190,7 +196,6 @@ include("statsapi.jl")
 include("bootstrap.jl")
 include("newton.jl")
 include("separation.jl")
-include("tasks.jl")
 include("golden.jl")
 
 # `as_dataframe` / `network_from_dataframe` are empty generics here; their

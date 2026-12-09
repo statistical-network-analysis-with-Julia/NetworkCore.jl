@@ -128,6 +128,15 @@ at face value with no keyword; see [^10] for where the guards live now.)
 Some packages do not author a conversion — they *consume* one, and inherit its
 row of the table wholesale:
 
+- **Two-mode projection** ([`bipartite_projection`](@ref),
+  [`bipartite_projection_matrix`](@ref)) *derives* a new network rather than
+  re-expressing one, so it has no row in the table and takes no `report=`
+  keyword. What it keeps and consumes is fixed and documented: the projected
+  mode's vertices and vertex attributes and the network attributes are kept;
+  the other mode becomes the ties; two-mode edge attributes are not carried;
+  and a masked network is rejected under the standard `:error`/`:face`
+  policies, with no mask on the result (see
+  [Two-Mode Projection](projection.md)).
 - **NDTV.jl** renders snapshots via
   `network_extract(dnet, t; retain_all_vertices=true)` (its `_snapshot`), so it
   inherits column 2 with stable vertex IDs. It computes layouts and never

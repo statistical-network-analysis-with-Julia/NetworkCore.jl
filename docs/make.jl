@@ -25,6 +25,7 @@ makedocs(
             "Missing Data" => "guide/missing_data.md",
             "Conversion" => "guide/conversion.md",
             "Conversion Invariants" => "guide/conversion_invariants.md",
+            "Two-Mode Projection" => "guide/projection.md",
             "I/O" => "guide/io.md",
             "Datasets" => "guide/datasets.md",
         ],

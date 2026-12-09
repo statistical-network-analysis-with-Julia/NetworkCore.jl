@@ -26,14 +26,14 @@ using TOML
 """
     GoldenFixture
 
-Frozen output from a reference implementation (R statnet / RSiena / relevent),
-with the provenance needed to regenerate and audit it.
+Frozen output from a reference implementation (R statnet / RSiena / relevent,
+or Python networkx), with the provenance needed to regenerate and audit it.
 
 # Fields
 - `name` — the fixture's identifier
 - `values::Dict{String,Any}` — the frozen numbers (coefficients, SEs, targets…)
 - `tolerance::Dict{String,Any}` — the agreed tolerances, per value or global
-- `provenance::Dict{String,Any}` — R version, package versions, seed, script, date
+- `provenance::Dict{String,Any}` — R (or Python) version, package versions, seed, script, date
 - `script_path::String` — the absolute path of the generating script named by
   `provenance["script"]`, resolved on disk by [`load_golden`](@ref) (a fixture
   whose script cannot be found does not load)
@@ -58,12 +58,17 @@ struct GoldenFixture
     script_path::String
 end
 
+# The provenance keys that name the reference runtime; a fixture needs one.
+const _GOLDEN_RUNTIME_KEYS = ("r_version", "python_version")
+
 """
     load_golden(path::AbstractString; root=nothing) -> GoldenFixture
 
 Load a golden fixture from a TOML file and **refuse to load one that cannot be
-audited**. A fixture missing its `[provenance]` block — the R version, the
-package versions, the seed, and the generating script — throws, because an
+audited**. A fixture missing its `[provenance]` block — the version of the
+reference runtime (`r_version`, or `python_version` for a Python reference such
+as networkx), the package versions, the seed, and the generating script —
+throws, because an
 unprovenanced golden value is not a check on anything: it cannot be regenerated
 when the reference implementation changes, and a future maintainer cannot tell
 whether a mismatch means their code broke or R moved.
@@ -102,13 +107,21 @@ function load_golden(path::AbstractString; root::Union{Nothing,AbstractString}=n
             "golden fixture $path has no [provenance] block. A frozen reference " *
             "value without provenance cannot be regenerated or audited — when it " *
             "disagrees with the Julia code, nobody can tell whether the code broke " *
-            "or the reference implementation moved. Record at least `r_version`, " *
-            "the reference package's version, `seed`, and `script`."))
+            "or the reference implementation moved. Record at least `r_version` " *
+            "(or `python_version` for a Python reference), the reference " *
+            "package's version, `seed`, and `script`."))
 
-    for key in ("r_version", "seed", "script")
+    # The reference runtime: R for the statnet references, Python for the
+    # networkx one. Exactly which is a fact about the fixture, so either key
+    # is accepted and neither is faked.
+    any(key -> haskey(prov, key), _GOLDEN_RUNTIME_KEYS) ||
+        throw(ArgumentError("golden fixture $path is missing provenance.r_version " *
+                            "(or provenance.python_version, for a Python reference); " *
+                            "required: r_version or python_version, seed, script"))
+    for key in ("seed", "script")
         haskey(prov, key) ||
-            throw(ArgumentError("golden fixture $path is missing " *
-                                "provenance.$key (required: r_version, seed, script)"))
+            throw(ArgumentError("golden fixture $path is missing provenance.$key " *
+                                "(required: r_version or python_version, seed, script)"))
     end
 
     # The generating script must EXIST: a provenance block naming a script
@@ -237,7 +250,9 @@ function golden_report(g::GoldenFixture, key::AbstractString, actual)
     atol = golden_tolerance(g, key)
     io = IOBuffer()
     println(io, "golden fixture $(g.name) [$key]  (atol = $atol)")
-    println(io, "  reference (R): ", expected)
+    # Label the reference by its runtime.
+    println(io, haskey(g.provenance, "r_version") ? "  reference (R): " : "  reference (py): ",
+            expected)
     println(io, "  observed (jl): ", actual)
     if expected isa AbstractVector && actual isa AbstractVector &&
        length(expected) == length(actual)

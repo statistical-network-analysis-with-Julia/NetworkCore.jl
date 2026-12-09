@@ -54,7 +54,8 @@ they are structurally impossible, not unobserved).
 
 ## Guarded routines in NetworkCore.jl
 
-NetworkCore.jl itself computes one statistic, and it honours the contract:
+NetworkCore.jl itself computes one statistic and one derived network, and both
+honour the contract:
 
 - **`network_density`** refuses a masked network by default and takes
   `missing=:face` to count every edge at its stored face value over the full
@@ -62,6 +63,12 @@ NetworkCore.jl itself computes one statistic, and it honours the contract:
   `na.omit=TRUE` — drop the NA edges from the numerator, keep the denominator —
   is deliberately *not* offered, because it reads an unobserved tie as absent.
   `missing_policies(network_density) == (:error, :face)`.
+- **`bipartite_projection`** and **`bipartite_projection_matrix`** refuse a
+  masked two-mode network by default: one unobserved membership would decide
+  every projected tie that runs through it. `missing=:face` projects the
+  stored face values, and the projection then carries no mask. Both declare
+  `missing_policies(f) == (:error, :face)`. See
+  [Two-Mode Projection](@ref projection-missing).
 - The **conversion adapters** are lossless on request rather than guarded:
   `as_matrix(net; missing_value=missing)` writes `missing` at masked dyads and
   `as_matrix(net; return_mask=true)` returns the mask beside the matrix, so the

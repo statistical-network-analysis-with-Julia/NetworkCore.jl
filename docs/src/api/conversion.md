@@ -56,6 +56,37 @@ network_from_edgelist
 network_from_dataframe
 ```
 
+## Two-Mode Projection
+
+The one-mode network, or its sparse weight matrix, of the vertices of one mode
+of a two-mode network, tied by the neighbours they share in the other. The
+[Two-Mode Projection](../guide/projection.md) guide explains the weights with
+worked values, directed networks, and performance.
+
+| Keyword | Default | Meaning |
+|:--------|:--------|:--------|
+| `mode` | `1` | the mode to keep: `1` (vertices `1:n₁`) or `2` (the rest, renumbered from 1) |
+| `weight` | `:count` | `:none`, `:count`, `:ratio`, `:newman`, `:jaccard`, `:min_overlap`, or a function `f(net, u, v)` |
+| `missing` | `:error` | `:error` refuses a network with masked dyads; `:face` projects the stored values |
+| `threaded` | `false` | compute rows on `Threads.nthreads()` tasks; the result does not depend on the thread count |
+
+Both functions accept a two-mode [`Network`](@ref) or a
+[`BipartiteNetwork`](@ref), and both throw an `ArgumentError` on a one-mode
+network, a `mode` other than 1 or 2, an unknown `weight`, or a weight function
+that does not return a finite real number.
+
+### bipartite\_projection
+
+```@docs
+bipartite_projection
+```
+
+### bipartite\_projection\_matrix
+
+```@docs
+bipartite_projection_matrix
+```
+
 ## Pajek I/O
 
 ### read\_pajek

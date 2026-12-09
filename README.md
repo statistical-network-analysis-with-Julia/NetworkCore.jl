@@ -62,6 +62,12 @@ prepares side-by-side clones with `tools/prepare_workspace.jl`.
 - **Flexibility**: Support for directed/undirected networks, self-loops, and
   bipartite (two-mode) networks with incidence-matrix conversion
   (parallel/hyper edges are not supported and are rejected explicitly)
+- **Two-mode projection**: `bipartite_projection` (a one-mode `Network`) and
+  `bipartite_projection_matrix` (its sparse weight matrix) with the method
+  set of Python networkx — unweighted, shared-neighbour count, ratio, Newman's
+  collaboration weight, Jaccard, min-overlap, or any function — pinned to
+  networkx by a golden fixture and computed straight from sorted adjacency
+  (optionally threaded)
 - **Coercion**: Convert to/from matrices and edge lists (DataFrames via a
   package extension when DataFrames.jl is loaded)
 - **I/O**: Read/write Pajek and GraphML formats
@@ -107,7 +113,8 @@ prepares side-by-side clones with `tools/prepare_workspace.jl`.
   `unwrap_task_exception` run threaded loops whose errors surface as the
   task's own exception. All are `public`, not exported
 - **Golden-fixture harness**: `load_golden` refuses a fixture without a
-  `[provenance]` block or whose generating R script cannot be found (resolved
+  `[provenance]` block or whose generating script (R, or Python for the
+  networkx reference) cannot be found (resolved
   by walking up from the fixture, `root=` to override; the path lands in
   `script_path`), `check_golden`/`golden_report` compare against the
   tolerance the fixture declares — how every package pins its numbers to R
@@ -265,6 +272,44 @@ g = SimpleDiGraph(net)
 h = SimpleGraph(net)   # collapse directions
 ```
 
+## Two-Mode Projection
+
+```julia
+# 3 actors (1:3), 2 events (4:5); undirected = co-membership
+net = network(5; bipartite=3, directed=false)
+add_edges!(net, [(1, 4), (2, 4), (3, 4), (1, 5), (2, 5)])
+
+p = bipartite_projection(net)                   # actors tied by shared events
+get_edge_attribute(p, :weight, 1, 2)            # 2 shared events
+
+# networkx's weighting schemes: :none, :count, :ratio, :newman, :jaccard,
+# :min_overlap, or a function f(net, u, v); mode=2 projects onto the events
+q = bipartite_projection(net; mode=2, weight=:newman)
+
+# The sparse weight matrix directly — the fast path for weights at scale
+W = bipartite_projection_matrix(net; weight=:jaccard, threaded=true)
+```
+
+| networkx | NetworkCore.jl |
+|----------|----------------|
+| `projected_graph(B, nodes)` | `bipartite_projection(net; weight=:none)` |
+| `weighted_projected_graph(B, nodes)` | `bipartite_projection(net)` |
+| `weighted_projected_graph(B, nodes, ratio=True)` | `bipartite_projection(net; weight=:ratio)` |
+| `collaboration_weighted_projected_graph(B, nodes)` | `bipartite_projection(net; weight=:newman)` |
+| `overlap_weighted_projected_graph(B, nodes)` | `bipartite_projection(net; weight=:jaccard)` |
+| `overlap_weighted_projected_graph(B, nodes, jaccard=False)` | `bipartite_projection(net; weight=:min_overlap)` |
+| `generic_weighted_projected_graph(B, nodes, f)` | `bipartite_projection(net; weight=(net, u, v) -> ...)` |
+
+`nodes` is replaced by `mode=1` or `mode=2`. A directed two-mode network is
+projected along directed two-paths, as in networkx, so a network whose ties
+all run from actors to events has an empty projection (with a warning): build
+membership networks with `directed=false`.
+
+What each weight means, with worked values; weight functions that read edge
+attributes; thresholding; estimating the size of a projection before
+computing it; and timings are in the
+[Two-Mode Projection guide](https://statistical-network-analysis-with-Julia.github.io/NetworkCore.jl/dev/guide/projection/).
+
 ## I/O
 
 ```julia
@@ -395,6 +440,11 @@ difference from R; they are listed under "Known limitations" in the
 - **Moving a vertex across the modes of a two-mode network.**
   `permute_vertices` refuses such permutations (R only warns, and returns a
   network that violates its own partition).
+- **Projection onto part of a mode, and multigraph projections.**
+  `bipartite_projection` projects a whole mode (take `get_induced_subgraph`
+  of the result for a subset; networkx's `nodes=`), and networkx's
+  `multigraph=True` has no counterpart: `weight=:count` is the multiplicity.
+  Backbone extraction is out of scope.
 - **A finiteness guarantee from `newton_fit`.** `converged` does not certify a
   finite maximiser (a separated logistic fit converges at θ ≈ 20–40, as in R's
   `glm`). Whether one exists is decided by the separation verdict

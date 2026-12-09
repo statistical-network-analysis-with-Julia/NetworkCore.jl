@@ -201,7 +201,8 @@ statnet/RSiena routine) plus a per-key tolerance, and a test checks a computed
 value against it.
 
 A fixture only loads when it can be **audited and regenerated**: the
-`[provenance]` block must name `r_version`, `seed` and `script`, and the
+`[provenance]` block must name the reference runtime (`r_version`, or
+`python_version` for a Python reference such as networkx), `seed` and `script`, and the
 script must exist on disk. `load_golden` resolves `provenance.script` by
 walking up the ancestors of the fixture's directory (or of `root=`, when
 given) until `joinpath(dir, script)` is a file — so the conventional

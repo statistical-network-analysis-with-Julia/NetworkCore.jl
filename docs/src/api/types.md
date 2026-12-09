@@ -27,6 +27,10 @@ Network
 BipartiteNetwork
 ```
 
+To turn a two-mode network into a one-mode network of either mode, see
+[`bipartite_projection`](@ref) and the
+[Two-Mode Projection](../guide/projection.md) guide.
+
 ## Constructors
 
 ### network

@@ -136,6 +136,26 @@ was never published; they matter only to code written against it.
   `report=true` and names what it dropped. The guide publishes the invariant
   table for every conversion path.
 
+### Two-mode projection
+
+- `bipartite_projection(net; mode=1, weight=:count)` returns the one-mode
+  network of one mode's vertices, tied when they share a neighbour in the
+  other mode, with the weight as the edge attribute `:weight`;
+  `bipartite_projection_matrix` returns the same weights as a
+  `SparseMatrixCSC{Float64,Int}`. Both accept a two-mode `Network` or a
+  `BipartiteNetwork`.
+- `weight=` covers the methods of Python networkx's `bipartite.projection`:
+  `:none`, `:count`, `:ratio`, `:newman` (collaboration), `:jaccard`,
+  `:min_overlap`, or a function `f(net, u, v)`. Values are pinned to networkx
+  3.7 by a golden fixture.
+- A directed two-mode network is projected along directed two-paths, as in
+  networkx; a network whose ties all run one way has an empty projection, and
+  the call warns.
+- Vertex attributes of the projected mode and network attributes are carried
+  over. A masked network is refused unless `missing=:face`.
+- `threaded=true` computes rows on all threads; the result does not depend on
+  the thread count.
+
 ### Datasets
 
 - `load_dataset(name)` for `:florentine_marriage`, `:florentine_business`,
@@ -224,11 +244,17 @@ was never published; they matter only to code written against it.
     MPLE, CMPLE or swap-MPLE, "log-likelihood" otherwise.
   - `check_se(se, allowed; context)` validates an `se=` keyword.
 - **Golden fixtures:** `load_golden`, `check_golden`, `golden_report`,
-  `golden_tolerance`, `GoldenFixture`. A fixture without a `[provenance]`
+  `golden_tolerance`, `GoldenFixture`. The reference runtime is R (`r_version`) or Python
+  (`python_version`, for the networkx reference). A fixture without a `[provenance]`
   block, or whose generator script cannot be found, is refused.
 
 ### Performance
 
+- Two-mode projection is computed from the sorted adjacency lists and
+  allocated once at its exact size: as fast as SparseArrays' `B * B'` on
+  balanced sparse networks, about twice as fast at a third of the memory when
+  a few vertices have high degree, and 3–6 times faster with `threaded=true`
+  on four threads.
 - `rem_edge!` allocates nothing; `add_edge!` allocates what Graphs.jl's own
   `add_edge!` does.
 - `ne` is O(1), including on undirected networks with self-loops.
@@ -258,6 +284,9 @@ Kept in sync with the README "Not implemented" section.
   two-mode selections are refused.
 - `permute_vertices` refuses permutations that move a vertex across the modes
   of a two-mode network (R warns and proceeds).
+- `bipartite_projection` projects a whole mode, not a subset of one (take
+  `get_induced_subgraph` of the result), and has no multigraph form
+  (`weight=:count` is the multiplicity); backbone extraction is out of scope.
 - `newton_fit`'s `converged` does not certify a finite maximiser; the
   separation verdict (`logistic_separation`, `poisson_separation`,
   `clogit_separation`) does.

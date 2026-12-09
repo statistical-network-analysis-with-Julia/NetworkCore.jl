@@ -9,6 +9,8 @@ import LinearAlgebra
 using Distributions: Normal, ccdf, cdf   # reference for z_pvalues only
 using Aqua
 using Graphs: complement, induced_subgraph, adjacency_matrix
+using SparseArrays
+using Base.CoreLogging: with_logger, NullLogger
 import StatsAPI   # the StatsAPI verbs the dummy fits below implement
 
 
@@ -2785,6 +2787,7 @@ const DOC_BLOCKS = Tuple{Symbol,String}[]
                 @test length(missing_policies(f)) >= 2
             end
             @test :network_density in declared
+            @test :bipartite_projection in declared && :bipartite_projection_matrix in declared
 
             # The per-result-type form for SHARED generics: `gof` has one method
             # per package, so a package declares `missing_policies(gof,
@@ -2994,7 +2997,7 @@ const DOC_BLOCKS = Tuple{Symbol,String}[]
             :AbstractNetwork, :BipartiteNetwork, :CoefficientTable, :ConversionReport, :GOFResult, :GOFStatistic, :GoldenFixture,
             :MISSING_POLICIES, :Network, :NetworkCore, :ResultMetadata, :SIGNIF_LEGEND, :TIE_POLICIES,
             :add_edge!, :add_edges!, :add_vertex!, :add_vertices!, :approximations, :as_adjacency_matrix,
-            :as_dataframe, :as_edgelist, :as_matrix, :bootstrap_cov, :check_golden, :check_se, :check_statsapi, :check_tie_policy,
+            :as_dataframe, :as_edgelist, :as_matrix, :bipartite_projection, :bipartite_projection_matrix, :bootstrap_cov, :check_golden, :check_se, :check_statsapi, :check_tie_policy,
             :clear_missing_dyads!, :coefnames, :coeftable, :compute, :compute_all, :degree, :delete_edge_attribute!, :delete_missing_dyad!,
             :delete_network_attribute!, :delete_vertex_attribute!, :dropped_fields, :dst, :edges, :estimand, :fit_metadata,
             :format_pvalue, :get_edge_attribute, :get_induced_subgraph, :get_neighborhood, :get_network_attribute, :get_vertex_attribute,
@@ -4359,6 +4362,375 @@ const DOC_BLOCKS = Tuple{Symbol,String}[]
         @test ne(d) == 1 && get_edge_attribute(d, :weight, 1, 2) == 4.0
         # a *Network title line is skipped
         @test ne(rd(["*Network test", "*Vertices 2", "*Arcs", "1 2"])) == 1
+    end
+
+    @testset "Golden-fixture harness: a Python reference" begin
+        # The reference runtime is R or Python; a fixture names the one it
+        # used (`r_version` or `python_version`) and is refused with neither.
+        mktempdir() do dir
+            mkpath(joinpath(dir, "py"))
+            write(joinpath(dir, "py", "ref.py"), "# py\n")
+            body(runtime) = """
+                name = "pyref"
+                [provenance]
+                $runtime
+                seed = 1
+                script = "py/ref.py"
+
+                [values]
+                x = 1.0
+                """
+            write(joinpath(dir, "py.toml"), body("python_version = \"3.13.14\""))
+            g = load_golden(joinpath(dir, "py.toml"))
+            @test g.provenance["python_version"] == "3.13.14" && check_golden(g, "x", 1.0)
+            rep = golden_report(g, "x", 1.5)
+            @test occursin("reference (py): 1.0", rep) && occursin("python_version=3.13.14", rep)
+            write(joinpath(dir, "none.toml"), body("networkx_version = \"3.7\""))
+            err = try load_golden(joinpath(dir, "none.toml")) catch ex; ex end
+            @test err isa ArgumentError
+            @test occursin("r_version", err.msg) && occursin("python_version", err.msg)
+        end
+    end
+
+    @testset "Bipartite projection: golden vs networkx" begin
+        # Every method of networkx's `bipartite.projection`, both modes,
+        # undirected and directed, through both verbs.
+        g = load_golden(joinpath(@__DIR__, "fixtures", "bipartite_projection.toml"))
+        @test g.provenance["networkx_version"] == "3.7"
+        @test haskey(g.provenance, "python_version") && !haskey(g.provenance, "r_version")
+        @test endswith(g.script_path, joinpath("test", "fixtures", "py", "bipartite_projection.py"))
+        half_degree_product = (net, u, v) -> outdegree(net, u) * outdegree(net, v) / 2
+        weights = ("count" => :count, "ratio" => :ratio, "newman" => :newman,
+                   "jaccard" => :jaccard, "min_overlap" => :min_overlap,
+                   "generic" => half_degree_product)
+        topairs(flat) = [(Int(flat[i]), Int(flat[i + 1])) for i in 1:2:length(flat)]
+        @test g.values["cases"] == ["U1", "U2", "D1", "D2", "D3", "R1", "R2"]
+        for case in g.values["cases"]
+            n, k = g.values["$(case)_n"], g.values["$(case)_k"]
+            directed = g.values["$(case)_directed"]
+            net = network(n; bipartite=k, directed=directed)
+            es = topairs(g.values["$(case)_edges"])
+            @test add_edges!(net, es) == length(es)
+            for mode in (1, 2)
+                off = mode == 1 ? 0 : k
+                pairs = [(u - off, v - off) for (u, v) in topairs(g.values["$(case)_m$(mode)_pairs"])]
+                # D1's ties all run one way: networkx's projection is empty,
+                # and the call says why instead of returning it silently.
+                p0 = case == "D1" ?
+                    (@test_logs (:warn, r"projection is empty") bipartite_projection(net; mode=mode, weight=:none)) :
+                    (@test_logs bipartite_projection(net; mode=mode, weight=:none))
+                @test nv(p0) == (mode == 1 ? k : n - k)
+                @test is_directed(p0) == directed && !is_two_mode(p0) && !p0.loops
+                @test sort([(src(e), dst(e)) for e in edges(p0)]) == pairs
+                @test isempty(list_edge_attributes(p0))
+                for (key, w) in weights
+                    p, W = with_logger(NullLogger()) do
+                        bipartite_projection(net; mode=mode, weight=w),
+                        bipartite_projection_matrix(net; mode=mode, weight=w)
+                    end
+                    @test sort([(src(e), dst(e)) for e in edges(p)]) == pairs
+                    got = Float64[get_edge_attribute(p, :weight, u, v) for (u, v) in pairs]
+                    @test check_golden(g, "$(case)_m$(mode)_$(key)", got)
+                    @test check_golden(g, "$(case)_m$(mode)_$(key)", Float64[W[u, v] for (u, v) in pairs])
+                    @test nnz(W) == (directed ? 1 : 2) * length(pairs)
+                end
+            end
+        end
+        # The pinned quirks, spelled out: a directed two-path through a vertex
+        # of out-degree 1 is a tie of Newman weight exactly 0, and it is a tie.
+        d2 = network(7; bipartite=4)
+        add_edges!(d2, topairs(g.values["D2_edges"]))
+        pn = bipartite_projection(d2; weight=:newman)
+        @test has_edge(pn, 1, 4) && get_edge_attribute(pn, :weight, 1, 4) === 0.0
+        @test has_edge(pn, 2, 3) && !has_edge(pn, 3, 2)
+        Wn = bipartite_projection_matrix(d2; weight=:newman)
+        @test nnz(Wn) == ne(pn) && Wn[1, 4] == 0.0
+    end
+
+    @testset "Bipartite projection: every weight against the brute-force oracle" begin
+        # The definition, by sets, on random two-mode networks: for kept u ≠ v
+        # the shared neighbours are S(u) ∩ P(v) (successors of u, predecessors
+        # of v; plain neighbour sets when undirected).
+        function oracle(net, mode, w)
+            k = net.bipartite; n = nv(net)
+            kept = mode == 1 ? (1:k) : (k+1:n)
+            out = Dict{Tuple{Int,Int},Float64}()
+            for u in kept, v in kept
+                u == v && continue
+                S, P = Set(outneighbors(net, u)), Set(inneighbors(net, v))
+                sh = sort!(collect(intersect(S, P)))
+                isempty(sh) && continue
+                c = length(sh)
+                out[(u - first(kept) + 1, v - first(kept) + 1)] =
+                    w === :none ? 1.0 : w === :count ? c :
+                    w === :ratio ? c / (n - length(kept)) :
+                    w === :newman ? sum(e -> (d = length(outneighbors(net, e)); d > 1 ? 1.0 / (d - 1) : 0.0), sh) :
+                    w === :jaccard ? c / length(union(S, P)) :
+                    c / min(length(S), length(P))
+            end
+            return out
+        end
+        rng = Xoshiro(20261209)
+        for trial in 1:120, T in (trial % 4 == 0 ? (Int32,) : (Int,))
+            directed = isodd(trial)
+            n1, n2 = rand(rng, 0:9), rand(rng, 0:9)
+            net = Network{T}(; n=n1 + n2, bipartite=n1, directed=directed)
+            dens = rand(rng, (0.1, 0.3, 0.7))
+            for u in 1:n1, v in n1+1:n1+n2
+                rand(rng) < dens && add_edge!(net, u, v)
+                directed && rand(rng) < dens && add_edge!(net, v, u)
+            end
+            before = copy(net.graph)
+            for mode in (1, 2), w in (:none, :count, :ratio, :newman, :jaccard, :min_overlap)
+                ref = oracle(net, mode, w)
+                nk = mode == 1 ? n1 : n2
+                p, W, pt, Wt = with_logger(NullLogger()) do
+                    bipartite_projection(net; mode=mode, weight=w),
+                    bipartite_projection_matrix(net; mode=mode, weight=w),
+                    bipartite_projection(net; mode=mode, weight=w, threaded=true),
+                    bipartite_projection_matrix(net; mode=mode, weight=w, threaded=true)
+                end
+                @test p isa Network{T, directed} && nv(p) == nk
+                @test W isa SparseMatrixCSC{Float64, Int} && size(W) == (nk, nk)
+                # ties: the oracle's, each once
+                want = directed ? sort!(collect(keys(ref))) : sort!([q for q in keys(ref) if q[1] < q[2]])
+                @test sort([(Int(src(e)), Int(dst(e))) for e in edges(p)]) == want
+                @test ne(p) == length(want)
+                # the directly assembled graph is a well-formed SimpleDiGraph:
+                # sorted lists, the right stored arc count, equal to one built
+                # by add_edge!
+                rebuilt = Network{T}(; n=nk, directed=directed)
+                add_edges!(rebuilt, want)
+                @test p.graph == rebuilt.graph
+                @test all(issorted, p.graph.fadjlist) && all(issorted, p.graph.badjlist)
+                @test Graphs.ne(p.graph) == sum(length, p.graph.fadjlist; init=0)
+                # weights, to the last bit for everything but the Newman sum
+                dense = zeros(nk, nk)
+                for ((u, v), x) in ref
+                    dense[u, v] = x
+                end
+                @test w === :newman ? isapprox(Matrix(W), dense; atol=1e-12) : Matrix(W) == dense
+                @test nnz(W) == length(ref)
+                @test all(issorted(rowvals(W)[nzrange(W, j)]) for j in 1:nk)
+                directed || @test W == permutedims(W)
+                if w === :none
+                    @test isempty(list_edge_attributes(p))
+                else
+                    @test as_matrix(p; attr=:weight) == Matrix(W)
+                    @test all(x -> x isa (w === :count ? Int : Float64), values(p.edge_attrs[:weight]))
+                end
+                # threads change nothing, bit for bit
+                @test pt.graph == p.graph && pt.edge_attrs == p.edge_attrs
+                @test Wt == W && Wt.nzval == W.nzval
+            end
+            @test net.graph == before          # the source is read, never written
+        end
+
+        # Undirected count is B·Bᵀ off the diagonal (R's `B %*% t(B)`), on
+        # networks large enough to take the threaded and the sorted-row paths.
+        for (n1, n2, deg) in ((3000, 2500, 4), (700, 40, 12))
+            net = network(n1 + n2; bipartite=n1, directed=false)
+            add_edges!(net, unique!([(u, n1 + rand(rng, 1:n2)) for u in 1:n1 for _ in 1:deg]))
+            B = as_matrix(net; sparse=true)
+            for (mode, C) in ((1, B * B'), (2, B' * B))
+                C = C - spdiagm(diag(C))
+                W = bipartite_projection_matrix(net; mode=mode)
+                @test W == C && nnz(W) == count(!iszero, C)
+                for w in (:count, :newman, :jaccard)
+                    Ws = bipartite_projection_matrix(net; mode=mode, weight=w)
+                    Wt = bipartite_projection_matrix(net; mode=mode, weight=w, threaded=true)
+                    @test Wt == Ws && Wt.nzval == Ws.nzval && Ws == permutedims(Ws)
+                    p = bipartite_projection(net; mode=mode, weight=w, threaded=true)
+                    @test ne(p) == nnz(Ws) ÷ 2
+                    @test all(get_edge_attribute(p, :weight, i, j) == Ws[i, j]
+                              for (i, j) in zip(findnz(Ws)[1][1:97:end], findnz(Ws)[2][1:97:end]))
+                end
+            end
+        end
+
+        # A reciprocated directed network projects to the symmetrised
+        # projection of its undirected skeleton.
+        und = network(9; bipartite=4, directed=false)
+        add_edges!(und, [(1, 5), (1, 6), (2, 6), (3, 6), (3, 7), (4, 8), (2, 9), (4, 9)])
+        rec = network(9; bipartite=4, directed=true)
+        for e in edges(und)
+            add_edge!(rec, src(e), dst(e)); add_edge!(rec, dst(e), src(e))
+        end
+        for mode in (1, 2), w in (:count, :ratio, :newman, :jaccard, :min_overlap)
+            @test bipartite_projection_matrix(rec; mode=mode, weight=w) ==
+                  bipartite_projection_matrix(und; mode=mode, weight=w)
+        end
+    end
+
+    @testset "Bipartite projection: weight functions, attributes, mask, wrapper" begin
+        net = network(7; bipartite=3, directed=false)
+        add_edges!(net, [(1, 4), (1, 5), (1, 6), (2, 4), (2, 5), (3, 5), (3, 6), (3, 7)])
+        set_vertex_attribute!(net, :name, ["a", "b", "c", "w", "x", "y", "z"])
+        set_vertex_attribute!(net, :age, 2, 31)            # sparse: one vertex only
+        set_edge_attribute!(net, :strength, 1, 4, 9.0)
+        set_network_attribute!(net, :title, "clubs")
+
+        # A weight function sees the ORIGINAL network and ids, once per tied
+        # pair with u < v, and can read what the built-ins ignore.
+        calls = Tuple{Int,Int}[]
+        f = (nt, u, v) -> (push!(calls, (u, v)); nt === net ? 10u + v : NaN)
+        p = bipartite_projection(net; mode=2, weight=f)
+        @test sort(calls) == [(4, 5), (4, 6), (5, 6), (5, 7), (6, 7)]
+        @test get_edge_attribute(p, :weight, 1, 2) === 45.0     # (4, 5) → vertices 1, 2
+        @test get_edge_attribute(p, :weight, 3, 4) === 67.0
+        W = bipartite_projection_matrix(net; mode=2, weight=f)
+        @test W[1, 2] == W[2, 1] == 45.0 && W == permutedims(W)
+        @test as_matrix(p; attr=:weight) == Matrix(W)
+        shared_strength = (nt, u, v) -> sum(something(get_edge_attribute(nt, :strength, u, k), 1.0) *
+                                            something(get_edge_attribute(nt, :strength, v, k), 1.0)
+                                            for k in intersect(neighbors(nt, u), neighbors(nt, v)))
+        @test bipartite_projection_matrix(net; weight=shared_strength)[1, 2] == 10.0
+        # A zero weight is still a tie (the pair shares a neighbour) and a stored entry
+        z = bipartite_projection_matrix(net; weight=(nt, u, v) -> 0)
+        @test nnz(z) == 6 && iszero(sum(z))
+        @test ne(bipartite_projection(net; weight=(nt, u, v) -> 0)) == 3
+        # On a directed network the function is called per directed tie
+        dn = network(4; bipartite=2)
+        add_edges!(dn, [(1, 3), (3, 2), (2, 4), (4, 1)])
+        Wd = bipartite_projection_matrix(dn; weight=(nt, u, v) -> 10u + v)
+        @test Wd[1, 2] == 12.0 && Wd[2, 1] == 21.0 && nnz(Wd) == 2
+
+        # Kept: the projected mode's vertex attributes (renumbered) and the
+        # network attributes. Not carried: two-mode edge attributes.
+        p1 = bipartite_projection(net)
+        @test get_vertex_attribute(p1, :name, 1) == "a" && get_vertex_attribute(p1, :name, 3) == "c"
+        @test get_vertex_attribute(p1, :age, 2) == 31
+        @test list_edge_attributes(p1) == [:weight]
+        @test get_network_attribute(p1, :title) == "clubs"
+        p2 = bipartite_projection(net; mode=2, weight=:none)
+        @test [get_vertex_attribute(p2, :name, v) for v in 1:4] == ["w", "x", "y", "z"]
+        @test !(:age in list_vertex_attributes(p2))        # nobody in mode 2 has one
+        @test isempty(list_edge_attributes(p2))
+        # The result is an ordinary, independent, mutable one-mode network
+        @test rem_edge!(p1, 1, 2) && !has_edge(p1, 2, 1) && ne(p1) == 2
+        @test add_edge!(p1, 1, 2) && ne(p1) == 3 && all(issorted, p1.graph.fadjlist)
+        @test ne(net) == 8 && is_two_mode(net)
+        @test degree(p2) == [2, 3, 3, 2]
+        @test Graphs.connected_components(p2) == [[1, 2, 3, 4]]
+
+        # An edgeless or empty mode is a valid projection
+        e = network(5; bipartite=5, directed=false)
+        @test nv(bipartite_projection(e)) == 5 && nv(bipartite_projection(e; mode=2)) == 0
+        @test size(bipartite_projection_matrix(e; mode=2, weight=:ratio)) == (0, 0)
+        @test list_edge_attributes(bipartite_projection(e)) == [:weight]
+        @test as_matrix(bipartite_projection(e); attr=:weight) == zeros(5, 5)
+
+        # BipartiteNetwork: the same answers, a plain one-mode Network back
+        b = BipartiteNetwork(3, 4; directed=false)
+        add_edges!(b.network, [(1, 4), (1, 5), (1, 6), (2, 4), (2, 5), (3, 5), (3, 6), (3, 7)])
+        for mode in (1, 2), w in (:none, :count, :newman, :jaccard)
+            pb = bipartite_projection(b; mode=mode, weight=w)
+            @test pb isa Network{Int, false} && !is_two_mode(pb)
+            @test pb.graph == bipartite_projection(net; mode=mode, weight=w).graph
+            @test bipartite_projection_matrix(b; mode=mode, weight=w) ==
+                  bipartite_projection_matrix(net; mode=mode, weight=w)
+        end
+        @test bipartite_projection(BipartiteNetwork{Int32}(2, 2)) isa Network{Int32, true}
+
+        # Missing-data contract: an unobserved two-mode tie is not projected
+        # at face value unless asked for, and the result has no mask.
+        m = copy(net)
+        set_missing_dyad!(m, 2, 6)
+        for verb in (bipartite_projection, bipartite_projection_matrix)
+            err = try verb(m) catch ex; ex end
+            @test err isa ArgumentError
+            @test occursin(string(nameof(verb)) * " does not support missing", err.msg)
+            @test occursin("missing=:face", err.msg)
+            @test missing_policies(verb) == (:error, :face)
+            @test_throws ArgumentError verb(m; missing=:impute)
+        end
+        pf = bipartite_projection(m; missing=:face)
+        @test pf.graph == bipartite_projection(net).graph && n_missing_dyads(pf) == 0
+        @test bipartite_projection_matrix(m; missing=:face) == bipartite_projection_matrix(net)
+    end
+
+    @testset "Bipartite projection: bad input is actionable" begin
+        msg(f) = try f(); "" catch ex; ex isa ArgumentError ? ex.msg : rethrow() end
+        net = network(5; bipartite=3, directed=false)
+        add_edges!(net, [(1, 4), (2, 4), (3, 5)])
+        for verb in (bipartite_projection, bipartite_projection_matrix)
+            nm = string(nameof(verb))
+            # a one-mode network has no modes (no guessing a two-colouring)
+            one = network(4; directed=false)
+            add_edges!(one, [(1, 3), (2, 4)])
+            m = msg(() -> verb(one))
+            @test startswith(m, nm * ": the network is not two-mode") && occursin("bipartite=", m)
+            m = msg(() -> verb(net; mode=3))
+            @test occursin("mode must be 1", m) && occursin("1:3", m) && occursin("4:5", m) && occursin("got 3", m)
+            @test_throws ArgumentError verb(net; mode=0)
+            m = msg(() -> verb(net; weight=:cosine))
+            @test occursin("unknown weight :cosine", m) && occursin(":min_overlap", m) && occursin("f(net, u, v)", m)
+            # networkx's name for the overlap family points at both members
+            m = msg(() -> verb(net; weight=:overlap))
+            @test occursin(":jaccard", m) && occursin("jaccard=False", m)
+            @test occursin(":newman", msg(() -> verb(net; weight=:collaboration)))
+            # a weight function must return a finite real, and the message names the pair
+            m = msg(() -> verb(net; weight=(nt, u, v) -> "heavy"))
+            @test startswith(m, nm * ": the weight function")
+            @test occursin("\"heavy\"", m) && occursin("(1, 2)", m) && occursin("finite real", m)
+            # ...and a value that is neither a symbol nor callable is refused
+            # up front, ties or no ties
+            @test occursin("unknown weight \"count\"", msg(() -> verb(net; weight="count")))
+            @test occursin("unknown weight 2", msg(() -> verb(network(4; bipartite=2); weight=2)))
+            @test occursin("NaN", msg(() -> verb(net; weight=(nt, u, v) -> NaN)))
+            @test occursin("finite real", msg(() -> verb(net; weight=(nt, u, v) -> missing, threaded=true)))
+            # validation precedes the mask check and the work
+            masked = copy(net); set_missing_dyad!(masked, 1, 5)
+            @test occursin("mode must be", msg(() -> verb(masked; mode=7)))
+        end
+        # A backing graph edited behind the package's back (a within-mode tie)
+        # is refused rather than read out of bounds.
+        broken = network(4; bipartite=2, directed=false)
+        add_edge!(broken, 1, 3)
+        Graphs.add_edge!(broken.graph, 1, 2); Graphs.add_edge!(broken.graph, 2, 1)
+        @test occursin("tie within a mode", msg(() -> bipartite_projection(broken)))
+        @test occursin("tie within a mode", msg(() -> bipartite_projection_matrix(broken; mode=2)))
+    end
+
+    @testset "Bipartite projection: cost" begin
+        rng = Xoshiro(7)
+        # Affiliation-shaped: 4000 actors with 3 memberships among 3000 small
+        # groups, plus 5 groups of 300 — the hubs make the projection dense in
+        # patches (Σ d_k² work), which is where a growing buffer or a full
+        # matrix product shows.
+        n1, n2 = 4000, 3005
+        es = [(u, n1 + rand(rng, 1:3000)) for u in 1:n1 for _ in 1:3]
+        append!(es, [(rand(rng, 1:n1), n1 + 3000 + h) for h in 1:5 for _ in 1:300])
+        net = network(n1 + n2; bipartite=n1, directed=false)
+        add_edges!(net, unique!(es))
+        dnet = network(n1 + n2; bipartite=n1, directed=true)
+        add_edges!(dnet, unique!(vcat(es, [(v, u) for (u, v) in es])))
+
+        # Both verbs have one concrete return type whatever the weight
+        @test @inferred(bipartite_projection(net; weight=:newman)) isa Network{Int, false}
+        @test @inferred(bipartite_projection(net; weight=:count)) isa Network{Int, false}
+        @test @inferred(bipartite_projection_matrix(net; weight=:count)) isa SparseMatrixCSC{Float64, Int}
+        @test @inferred(bipartite_projection_matrix(dnet; weight=:jaccard)) isa SparseMatrixCSC{Float64, Int}
+        w = Ref(:ratio)       # a weight chosen at run time changes nothing
+        @test @inferred(bipartite_projection_matrix(net; weight=w[])) isa SparseMatrixCSC{Float64, Int}
+
+        # The matrix is built at its exact size in one allocation per array:
+        # total allocation stays within a small multiple of the result itself
+        # plus O(n) work vectors — no buffer regrowth, no intermediate product,
+        # no n² workspace (n₁² Float64 here would be 128 MB).
+        for (nt, mode, wt) in ((net, 1, :count), (net, 1, :newman), (net, 2, :jaccard),
+                               (dnet, 1, :count), (dnet, 2, :newman))
+            W = bipartite_projection_matrix(nt; mode=mode, weight=wt)
+            out_bytes = sizeof(W.colptr) + sizeof(W.rowval) + sizeof(W.nzval)
+            bytes = @allocated bipartite_projection_matrix(nt; mode=mode, weight=wt)
+            @test bytes <= 1.25 * out_bytes + 64 * size(W, 1) + 16_384
+        end
+        # The unweighted network costs its adjacency (twice: both directions
+        # are stored) plus the same working set, and no weight store
+        p = bipartite_projection(net; weight=:none)
+        adj_bytes = 2 * sum(sizeof, p.graph.fadjlist) + 2 * 64 * nv(p)
+        @test @allocated(bipartite_projection(net; weight=:none)) <= 2.5 * adj_bytes
+        @test isempty(p.edge_attrs)
     end
 
     @testset "Aqua.jl quality assurance" begin

@@ -360,8 +360,9 @@ Bipartite (two-mode) networks have two distinct sets of vertices where edges onl
 ```julia
 using Graphs   # for Graphs.is_bipartite below
 
-# Create a bipartite network: 3 people x 4 events
-bnet = BipartiteNetwork(3, 4)
+# Create a bipartite network: 3 people x 4 events.
+# `directed=false`: attendance has no direction (the default is directed)
+bnet = BipartiteNetwork(3, 4; directed=false)
 
 # Vertices 1-3 are people, vertices 4-7 are events
 # Add attendance edges
@@ -378,6 +379,27 @@ println("  Mode 2 (events): ", bnet.n_mode2)
 println("  Edges: ", ne(bnet))
 println("  Is bipartite: ", Graphs.is_bipartite(bnet))
 ```
+
+### Projecting onto One Mode
+
+The **projection** onto the people ties two people when they attended a common
+event; the edge attribute `:weight` counts the events they share. Projecting
+onto the other mode ties events with a common attendee.
+
+```julia
+people = bipartite_projection(bnet)            # a one-mode Network of the 3 people
+ne(people)                                     # 2
+get_edge_attribute(people, :weight)            # Dict((1, 2) => 1, (1, 3) => 1)
+
+events = bipartite_projection(bnet; mode=2)    # events 4:7 become vertices 1:4
+ne(events)                                     # 3
+
+# Other weights: :none, :ratio, :newman, :jaccard, :min_overlap, or a function
+W = bipartite_projection_matrix(bnet; weight=:jaccard)   # sparse weight matrix
+```
+
+See the [Two-Mode Projection](guide/projection.md) guide for what each weight
+means, directed two-mode networks, and performance on large networks.
 
 ## Using Graphs.jl Algorithms
 
@@ -461,9 +483,12 @@ net = read_pajek("karate.net")
 
 6. **Keep attribute names consistent**: Use snake_case Symbol names (e.g., `:vertex_name`, `:edge_weight`) for clarity.
 
+7. **Build two-mode networks with `directed=false`** when the ties are memberships or attendance: `bipartite_projection` follows directed paths on a directed network, and a network coded in one direction projects to nothing.
+
 ## Next Steps
 
 - Learn about [Creating Networks](guide/construction.md) in detail
 - Explore [Attributes](guide/attributes.md) for rich metadata management
 - Understand [Conversion](guide/conversion.md) between formats
+- Project a two-mode network onto one mode with [Two-Mode Projection](guide/projection.md)
 - Work with [I/O](guide/io.md) for reading and writing files
